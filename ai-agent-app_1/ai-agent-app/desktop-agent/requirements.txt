@@ -1,0 +1,13 @@
+# Core (always needed)
+pyautogui==0.9.54
+websockets==12.0
+keyboard==0.13.5
+pynput==1.7.7
+Pillow==10.3.0
+python-dotenv==1.0.1
+requests==2.32.3
+
+# Only needed if you set AI_PROVIDER=anthropic (paid, optional).
+# Free default (AI_PROVIDER=ollama) needs nothing extra here — Ollama
+# runs as its own separate program: https://ollama.com/download
+anthropic==0.34.0

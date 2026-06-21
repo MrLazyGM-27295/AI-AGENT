@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Desktop Agent</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b0f14">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121821; --panel2:#161e29; --text:#e8edf2; --muted:#8a97a6;
+    --accent:#5eead4; --accent2:#7c9cf0; --err:#f87171; --ok:#4ade80; --warn:#fbbf24;
+    --radius:14px;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  header{padding:18px 16px 8px;display:flex;align-items:center;justify-content:space-between;}
+  header h1{font-size:18px;margin:0;font-weight:600;letter-spacing:.2px;}
+  header .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);display:inline-block;margin-right:6px;}
+  header .dot.live{background:var(--ok);box-shadow:0 0 8px var(--ok);}
+  main{padding:0 16px 100px;max-width:560px;margin:0 auto;}
+  .card{background:var(--panel);border-radius:var(--radius);padding:16px;margin-bottom:14px;border:1px solid #1e2733;}
+  input,textarea{width:100%;background:var(--panel2);border:1px solid #233042;color:var(--text);padding:12px 14px;border-radius:10px;font-size:15px;margin-top:8px;}
+  textarea{resize:vertical;min-height:64px;font-family:inherit;}
+  button{background:var(--accent);color:#06241f;border:none;padding:12px 16px;border-radius:10px;font-weight:600;font-size:15px;cursor:pointer;margin-top:10px;width:100%;}
+  button.secondary{background:var(--panel2);color:var(--text);border:1px solid #2a3645;}
+  label{font-size:13px;color:var(--muted);}
+  .feed{display:flex;flex-direction:column;gap:8px;}
+  .event{padding:10px 12px;border-radius:10px;background:var(--panel2);font-size:14px;border-left:3px solid var(--muted);}
+  .event.step{border-left-color:var(--accent2);}
+  .event.done{border-left-color:var(--ok);}
+  .event.error{border-left-color:var(--err);}
+  .event.ask_user{border-left-color:var(--warn);}
+  .event .meta{color:var(--muted);font-size:11px;margin-bottom:2px;}
+  .hidden{display:none;}
+  .tabbar{position:fixed;bottom:0;left:0;right:0;background:var(--panel);display:flex;border-top:1px solid #1e2733;padding:8px 16px env(safe-area-inset-bottom);}
+  .tabbar button{flex:1;background:none;color:var(--muted);margin:0 4px;}
+  .tabbar button.active{color:var(--accent);background:var(--panel2);}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>AI Desktop Agent</h1>
+  <div><span class="dot" id="liveDot"></span><span id="liveText" style="font-size:12px;color:var(--muted)">offline</span></div>
+</header>
+
+<main>
+
+  <!-- LOGIN VIEW -->
+  <section id="loginView" class="card">
+    <label>Server address (ask whoever set up the backend)</label>
+    <input id="serverUrl" type="text" placeholder="https://your-backend.example.com">
+    <label>Email</label>
+    <input id="email" type="email" placeholder="you@example.com">
+    <label>Password</label>
+    <input id="password" type="password" placeholder="••••••••">
+    <button onclick="login()">Log in</button>
+    <button class="secondary" onclick="signup()">Create account</button>
+    <p id="loginError" style="color:var(--err);font-size:13px;"></p>
+  </section>
+
+  <!-- APP VIEW -->
+  <section id="appView" class="hidden">
+    <div class="card">
+      <label>New task for your desktop agent</label>
+      <textarea id="taskInput" placeholder="e.g. Open Excel, total column B, save the file"></textarea>
+      <button onclick="sendTask()">Send to desktop</button>
+    </div>
+
+    <div class="card">
+      <label>Live feed</label>
+      <div class="feed" id="feed"></div>
+    </div>
+  </section>
+
+</main>
+
+<div class="tabbar hidden" id="tabbar">
+  <button class="active">Live Feed</button>
+  <button class="secondary" onclick="logout()">Log out</button>
+</div>
+
+<script>
+function getServerUrl(){
+  let url = localStorage.getItem("server_url");
+  if (!url) {
+    url = document.getElementById("serverUrl").value.trim().replace(/\/$/, "");
+    if (url) localStorage.setItem("server_url", url);
+  }
+  return url;
+}
+function httpBase(){ return getServerUrl(); }
+function wsBase(){ return getServerUrl().replace(/^http/, "ws") + "/ws"; }
+
+let token = localStorage.getItem("agent_token");
+let ws;
+
+function showApp(){
+  document.getElementById("loginView").classList.add("hidden");
+  document.getElementById("appView").classList.remove("hidden");
+  document.getElementById("tabbar").classList.remove("hidden");
+  connectWS();
+  setupPush();
+}
+
+if (token && localStorage.getItem("server_url")) showApp();
+
+async function signup(){
+  await authCall("/auth/signup");
+}
+async function login(){
+  await authCall("/auth/login");
+}
+
+async function authCall(path){
+  const email = document.getElementById("email").value;
+  const password = document.getElementById("password").value;
+  const server = getServerUrl();
+  if (!server) {
+    document.getElementById("loginError").textContent = "Enter the server address first.";
+    return;
+  }
+  try {
+    const res = await fetch(server + path, {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({email, password})
+    });
+    if(!res.ok){ throw new Error((await res.json()).detail || "Failed"); }
+    const data = await res.json();
+    token = data.token;
+    localStorage.setItem("agent_token", token);
+    showApp();
+  } catch(e){
+    document.getElementById("loginError").textContent = e.message;
+  }
+}
+
+function logout(){
+  localStorage.removeItem("agent_token");
+  token = null;
+  if (ws) ws.close();
+  document.getElementById("loginView").classList.remove("hidden");
+  document.getElementById("appView").classList.add("hidden");
+  document.getElementById("tabbar").classList.add("hidden");
+}
+
+function connectWS(){
+  ws = new WebSocket(`${wsBase()}?token=${token}&role=mobile`);
+  ws.onopen = () => setLive(true);
+  ws.onclose = () => setLive(false);
+  ws.onmessage = (msg) => addEvent(JSON.parse(msg.data));
+}
+
+function setLive(isLive){
+  document.getElementById("liveDot").classList.toggle("live", isLive);
+  document.getElementById("liveText").textContent = isLive ? "live" : "offline";
+}
+
+async function sendTask(){
+  const instruction = document.getElementById("taskInput").value.trim();
+  if(!instruction) return;
+  await fetch(`${httpBase()}/tasks?token=${token}`, {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({instruction})
+  });
+  document.getElementById("taskInput").value = "";
+  addEvent({type:"started", message:"Sent to desktop agent: " + instruction});
+}
+
+function addEvent(e){
+  const feed = document.getElementById("feed");
+  const div = document.createElement("div");
+  div.className = "event " + (e.type || "");
+  const time = new Date().toLocaleTimeString();
+  div.innerHTML = `<div class="meta">${time} · ${e.type || "event"}</div>${e.message || JSON.stringify(e)}`;
+  feed.prepend(div);
+}
+
+// ----- Push notifications -----
+async function setupPush(){
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  const reg = await navigator.serviceWorker.register("service-worker.js");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") return;
+
+  // VAPID public key must match the backend's VAPID_PUBLIC_KEY
+  const VAPID_PUBLIC_KEY = "BAYepc0lMu2mga5deyEiIBlg942x3KYMpU5xFCZOIpUBjHO6ICpJ_Jlw0jKG2xg67VvUrXVBsuXNH7fxB07EOlg";
+  const sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+  });
+  await fetch(`${httpBase()}/push/subscribe?token=${token}`, {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({subscription: sub})
+  });
+}
+
+function urlBase64ToUint8Array(base64String){
+  const padding = "=".repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+</script>
+</body>
+</html>

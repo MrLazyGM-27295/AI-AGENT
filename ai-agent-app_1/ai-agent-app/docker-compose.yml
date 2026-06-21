@@ -1,0 +1,22 @@
+version: "3.9"
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - backend_data:/app  # persists the SQLite DB across restarts
+    restart: unless-stopped
+
+  mobile-pwa:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./mobile-pwa:/usr/share/nginx/html:ro
+    restart: unless-stopped
+
+volumes:
+  backend_data:
